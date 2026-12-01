@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import "package:url_launcher/url_launcher.dart";
 
 class Product {
   Product(this.id, this.name, this.category, this.price, this.isDiscount);
@@ -56,6 +57,7 @@ class _ProductPageState extends State<ProductPage> {
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
   int _cartCount = 1;
+  bool showOnlyDiscount = false;
 
   @override
   void dispose() {
@@ -70,12 +72,37 @@ class _ProductPageState extends State<ProductPage> {
     });
   }
 
+  Future<void> openWebsite() async {
+    final url = Uri.parse('https://www.prisma.fi/');
+
+    if (!await canLaunchUrl(url)) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Sivustoa ei voitu avata.')));
+      return;
+    }
+
+    final launched = await launchUrl(url, mode: LaunchMode.externalApplication);
+
+    if (!launched && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Sivuston avaaminen epäonnistui.')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final query = _searchQuery.trim().toLowerCase();
+
     final matchingProducts = _products
         .where((product) => product.name.toLowerCase().contains(query))
         .toList();
+
+    final filteredProducts = showOnlyDiscount
+        ? matchingProducts.where((product) => product.isDiscount).toList()
+        : matchingProducts;
 
     return Scaffold(
       appBar: AppBar(
@@ -113,8 +140,52 @@ class _ProductPageState extends State<ProductPage> {
             },
           ),
           const SizedBox(height: 24),
-          if (matchingProducts.isNotEmpty)
-            ...matchingProducts.map(
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              const Text('Näytä vain alennustuotteet'),
+              const SizedBox(width: 10),
+              Switch(
+                value: showOnlyDiscount,
+                onChanged: (bool value) {
+                  setState(() {
+                    showOnlyDiscount = value;
+                  });
+                },
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (context) =>
+                            DiscountCalculatorScreen(cartCount: _cartCount),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.calculate_outlined),
+                  label: const Text('Alennuslaskuri'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: openWebsite,
+                  icon: const Icon(Icons.web_outlined),
+                  label: const Text('Avaa verkkosivusto'),
+                ),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 12),
+          if (filteredProducts.isNotEmpty)
+            ...filteredProducts.map(
               (product) => ProductCard(
                 product: product,
                 onAddToCart: () {
@@ -184,6 +255,150 @@ class ProductCard extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class DiscountCalculatorScreen extends StatefulWidget {
+  const DiscountCalculatorScreen({required this.cartCount, super.key});
+
+  final int cartCount;
+
+  @override
+  State<DiscountCalculatorScreen> createState() =>
+      _DiscountCalculatorScreenState();
+}
+
+class _DiscountCalculatorScreenState extends State<DiscountCalculatorScreen> {
+  final TextEditingController _priceController = TextEditingController();
+  final TextEditingController _discountController = TextEditingController();
+  double _finalPrice = 0;
+  bool _hasError = false;
+
+  @override
+  void dispose() {
+    _priceController.dispose();
+    _discountController.dispose();
+    super.dispose();
+  }
+
+  double _calculateDiscount(double price, double discount) {
+    return price * ((100 - discount) / 100);
+  }
+
+  void _calculate() {
+    final price = double.tryParse(_priceController.text.trim());
+    if (price == null) {
+      setState(() {
+        _hasError = true;
+      });
+      return;
+    }
+
+    final discount =
+        double.tryParse(_discountController.text.trim()) ??
+        (DateTime.now().hour >= 21 ? 60 : 30);
+
+    setState(() {
+      _hasError = false;
+      _finalPrice = _calculateDiscount(price, discount);
+    });
+  }
+
+  void _clear() {
+    setState(() {
+      _priceController.clear();
+      _discountController.clear();
+      _finalPrice = 0;
+      _hasError = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final canClear =
+        _priceController.text.isNotEmpty ||
+        _discountController.text.isNotEmpty ||
+        _finalPrice != 0;
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Alennuslaskuri')),
+      body: ListView(
+        padding: const EdgeInsets.all(24),
+        children: [
+          const Text(
+            'Laske tuotteen alennettu hinta',
+            style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 16),
+          Text('Ostoskorissa on tuotteita: ${widget.cartCount}'),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _priceController,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(
+              labelText: 'Tuotteen hinta',
+              hintText: 'Esim. 10.50',
+              border: OutlineInputBorder(),
+            ),
+            onChanged: (_) {
+              setState(() {
+                _hasError = false;
+              });
+            },
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _discountController,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(
+              labelText: 'Alennusprosentti',
+              hintText: 'Tyhjillä kentillä 30 % / 60 % yön jälkeen',
+              border: OutlineInputBorder(),
+            ),
+            onChanged: (_) {
+              setState(() {
+                _hasError = false;
+              });
+            },
+          ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton(
+                  onPressed: _priceController.text.isEmpty ? null : _calculate,
+                  child: const Text('Laske'),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: canClear ? _clear : null,
+                  child: const Text('Tyhjennä'),
+                ),
+              ),
+            ],
+          ),
+          if (_hasError) ...[
+            const SizedBox(height: 16),
+            const Text(
+              'Anna kelvollinen tuotteen hinta.',
+              style: TextStyle(color: Colors.red),
+            ),
+          ],
+          const SizedBox(height: 24),
+          Text(
+            'Alennettu hinta: ${_finalPrice.toStringAsFixed(2)} €',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+          const SizedBox(height: 16),
+          const Text(
+            'Jos alennusprosentti jätetään tyhjäksi, käytetään 30 % '
+            'ennen klo 21.00 ja 60 % klo 21.00 jälkeen.',
+          ),
+        ],
       ),
     );
   }
